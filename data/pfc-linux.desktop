@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PFC - Linux
+GenericName=Profiles for Claude
+Comment=Run separate Claude accounts in Claude Code, Claude Desktop and VS Code
+Exec=pfc-linux
+Icon=pfc-linux
+Terminal=false
+Categories=Utility;
+Keywords=claude;anthropic;profile;account;work;personal;
+StartupWMClass=pfc-linux
+StartupNotify=true

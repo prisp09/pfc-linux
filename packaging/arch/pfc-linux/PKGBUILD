@@ -1,0 +1,48 @@
+# Maintainer: Priyanshu Patel <97778509+prisp09 at users dot noreply dot github dot com>
+pkgname=pfc-linux
+pkgver=2.0.1
+pkgrel=1
+pkgdesc="Profiles for Claude: run separate Claude accounts in Claude Code, Claude Desktop and VS Code"
+arch=('x86_64' 'aarch64')
+url="https://github.com/prisp09/pfc-linux"
+license=('GPL-3.0-or-later')
+# the window loads its graphics libraries when it opens
+depends=('gcc-libs' 'glibc' 'libglvnd' 'wayland' 'libx11' 'libxcursor' 'libxi' 'libxrender'
+         'libxkbcommon' 'libxkbcommon-x11')
+makedepends=('cargo' 'make')
+optdepends=('xdg-utils: send Claude Desktop sign-in links to the right profile'
+            'xdg-desktop-portal: folder pickers'
+            'libnotify: show errors from app-menu launchers'
+            'claude-code: Claude Code CLI'
+            'claude-desktop-bin: Claude Desktop app'
+            'code: VS Code (Code - OSS)'
+            'visual-studio-code-bin: VS Code (Microsoft build)')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')  # run `updpkgsums` after tagging the release
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # keep build paths out of the program
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build"
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

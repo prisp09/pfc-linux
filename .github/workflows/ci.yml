@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Lint, unit tests and the smoke test, then build the program once on the oldest supported
+  # glibc (Ubuntu 22.04) so the same binary can be tried on every distro below.
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y shellcheck desktop-file-utils fish
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests (unit + smoke)
+        run: cargo test --locked -- --nocapture
+      - name: Shell scripts
+        run: shellcheck install.sh uninstall.sh packaging/deb/build-deb.sh
+      - name: Desktop files
+        run: desktop-file-validate data/*.desktop
+      - name: Build
+        run: |
+          cargo build --release --locked
+          # the smoke test as a standalone program, to run it on each distro
+          cp "$(cargo test --release --locked --test smoke --no-run --message-format=json 2>/dev/null \
+                | jq -r 'select(.profile.test == true and .target.name == "smoke") | .executable')" smoke-test
+          mkdir -p out && cp target/release/pfc-linux smoke-test out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: out/
+
+  # Install and run the program inside each distro
+  distros:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Arch Linux
+            image: archlinux:latest
+            setup: pacman -Syu --noconfirm --needed make bash xorg-server-xvfb xorg-xauth mesa libglvnd libxkbcommon libxkbcommon-x11 libxcursor libxi libxrender wayland desktop-file-utils xdg-utils shadow util-linux file fish
+          - name: Fedora
+            image: fedora:latest
+            setup: dnf install -y make bash xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers mesa-libEGL mesa-libGL libxkbcommon libxkbcommon-x11 libXcursor libXi libXrender libwayland-client libwayland-egl desktop-file-utils xdg-utils shadow-utils util-linux which file fish
+          - name: openSUSE Tumbleweed
+            image: opensuse/tumbleweed:latest
+            setup: zypper --non-interactive install make bash xvfb-run Mesa-dri Mesa-libEGL1 Mesa-libGL1 libxkbcommon0 libxkbcommon-x11-0 libXcursor1 libXi6 libXrender1 libwayland-client0 libwayland-egl1 desktop-file-utils xdg-utils shadow util-linux which file gzip tar
+          - name: Debian stable
+            image: debian:stable
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y make xvfb xauth libgl1-mesa-dri libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 libwayland-client0 libwayland-egl1 desktop-file-utils xdg-utils file
+          - name: Ubuntu 22.04
+            image: ubuntu:22.04
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y make xvfb xauth libgl1-mesa-dri libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 libwayland-client0 libwayland-egl1 desktop-file-utils xdg-utils file
+          - name: Ubuntu 24.04
+            image: ubuntu:24.04
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y make xvfb xauth libgl1-mesa-dri libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 libwayland-client0 libwayland-egl1 desktop-file-utils xdg-utils file
+    steps:
+      - name: Install dependencies
+        run: ${{ matrix.setup }}
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: out
+      - name: System-wide install (make install)
+        run: |
+          chmod +x out/*
+          make install PREFIX=/usr BIN=out/pfc-linux
+          pfc-linux --version
+          pfc-linux --doctor
+      - name: Smoke test
+        run: out/smoke-test --nocapture
+      - name: Window opens (virtual display)
+        run: |
+          export PFC_SCREENSHOT=/tmp/window.png
+          timeout 60 xvfb-run -a -s "-screen 0 1280x800x24" pfc-linux
+          file /tmp/window.png | grep -q 'PNG image data'
+      - name: Per-user install as a normal user (install.sh)
+        run: |
+          make uninstall PREFIX=/usr
+          useradd -m tester
+          mkdir /home/tester/src
+          cp -r data install.sh uninstall.sh /home/tester/src/
+          cp out/pfc-linux /home/tester/src/
+          chown -R tester /home/tester/src
+          su tester -c 'cd ~/src && ./install.sh < /dev/null && ~/.local/bin/pfc-linux --version && ./uninstall.sh < /dev/null'
+          su tester -c 'test ! -e ~/.local/bin/pfc-linux'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-${{ strategy.job-index }}
+          path: /tmp/window.png
+          if-no-files-found: ignore
+
+  # Check the Arch package builds from source with the real makepkg
+  arch-package:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed base-devel git rust namcap fish libglvnd libxkbcommon libxkbcommon-x11 libxcursor libxi libxrender wayland
+      - uses: actions/checkout@v4
+      - name: makepkg from this checkout
+        run: |
+          useradd -m builder
+          V=$(make -s version)
+          mkdir -p /tmp/pkg && cp packaging/arch/pfc-linux/PKGBUILD /tmp/pkg/
+          tar --exclude=.git --exclude=target --transform "s|^\.|pfc-linux-$V|" -czf "/tmp/pkg/pfc-linux-$V.tar.gz" .
+          chown -R builder /tmp/pkg
+          su builder -c 'cd /tmp/pkg && makepkg --noconfirm --nodeps'
+          namcap /tmp/pkg/*.pkg.tar.zst || true
+          pacman -U --noconfirm /tmp/pkg/*.pkg.tar.zst
+          pfc-linux --version
+
+  # Check the RPM builds from source on Fedora
+  rpm-package:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Install build tools
+        run: dnf install -y rpm-build rpmdevtools cargo rust make desktop-file-utils git tar gzip
+      - uses: actions/checkout@v4
+      - name: rpmbuild
+        run: |
+          V=$(make -s version)
+          mkdir -p ~/rpmbuild/SOURCES
+          git config --global --add safe.directory "$PWD"
+          git archive --format=tar.gz --prefix=pfc-linux-$V/ -o ~/rpmbuild/SOURCES/pfc-linux-$V.tar.gz HEAD
+          rpmbuild -bb packaging/rpm/pfc-linux.spec
+          dnf install -y ~/rpmbuild/RPMS/*/pfc-linux-*.rpm
+          pfc-linux --version

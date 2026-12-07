@@ -1,0 +1,47 @@
+# Maintainer: Priyanshu Patel <97778509+prisp09 at users dot noreply dot github dot com>
+pkgname=pfc-linux-git
+pkgver=2.0.0.r0.g0000000
+pkgrel=1
+pkgdesc="Profiles for Claude: run separate Claude accounts in Claude Code, Claude Desktop and VS Code (latest from git)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/prisp09/pfc-linux"
+license=('GPL-3.0-or-later')
+depends=('gcc-libs' 'glibc' 'libglvnd' 'wayland' 'libx11' 'libxcursor' 'libxi' 'libxrender'
+         'libxkbcommon' 'libxkbcommon-x11')
+makedepends=('cargo' 'git' 'make')
+optdepends=('xdg-utils: send Claude Desktop sign-in links to the right profile'
+            'xdg-desktop-portal: folder pickers'
+            'libnotify: show errors from app-menu launchers'
+            'claude-code: Claude Code CLI'
+            'claude-desktop-bin: Claude Desktop app')
+provides=('pfc-linux')
+conflicts=('pfc-linux')
+source=("$pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$pkgname"
+  git describe --long --tags --abbrev=7 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
+    || printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # keep build paths out of the program
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build"
+  cargo build --frozen --release
+}
+
+package() {
+  cd "$pkgname"
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/pfc-linux/LICENSE"
+}

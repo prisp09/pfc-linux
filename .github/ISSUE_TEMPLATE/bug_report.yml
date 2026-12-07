@@ -1,0 +1,32 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you click or run, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pfc-linux --doctor`
+      description: Shows your distro, desktop, terminal and which Claude/VS Code installs were found. It doesn't include any account details.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install PFC?
+      options: [".deb", ".rpm", "AUR / PKGBUILD", "install.sh", "make install", "other"]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: The end of `~/.cache/pfc-linux/pfc-linux.log`. Sign-in codes are never written there, but check for anything you'd rather not share.
+      render: text

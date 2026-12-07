@@ -1,0 +1,51 @@
+name: Release
+
+# Push a tag like v2.0.0 (matching version in Cargo.toml) to publish a release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # oldest supported glibc, so the program runs on every current distro
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the tag matches the app version
+        run: |
+          V="$(make -s version)"
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME doesn't match version $V"; exit 1; }
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y rpm desktop-file-utils
+      - name: Build
+        run: cargo build --release --locked
+      - name: Source tarball
+        run: make dist
+      - name: Program tarball (any distro, with install.sh)
+        run: |
+          V="$(make -s version)"
+          D="pfc-linux-$V-x86_64-linux"
+          mkdir -p "build/$D"
+          cp -r target/release/pfc-linux data install.sh uninstall.sh README.md LICENSE "build/$D/"
+          tar -C build -czf "dist/$D.tar.gz" "$D"
+      - name: Debian / Ubuntu package
+        run: packaging/deb/build-deb.sh
+        env:
+          DEB_MAINTAINER: ${{ vars.DEB_MAINTAINER }}
+      - name: Fedora / openSUSE package
+        run: |
+          V="$(make -s version)"
+          mkdir -p ~/rpmbuild/SOURCES
+          cp "dist/pfc-linux-$V.tar.gz" ~/rpmbuild/SOURCES/
+          rpmbuild -bb --nodeps packaging/rpm/pfc-linux.spec
+          cp ~/rpmbuild/RPMS/*/*.rpm dist/
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

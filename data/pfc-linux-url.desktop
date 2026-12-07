@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PFC link router
+Comment=Sends Claude sign-in links to the profile that is signing in
+Exec=pfc-linux --handle-url %u
+NoDisplay=true
+Terminal=false
+MimeType=x-scheme-handler/claude;
